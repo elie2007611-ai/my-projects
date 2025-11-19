@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QR Inventory – Mobile Scanner (Compatible)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- QR decoding library -->
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <style>
+    :root { --inset: env(safe-area-inset-bottom); }
+    .safe-bottom { padding-bottom: calc(1rem + var(--inset)); }
+    video { background:#000; }
+    canvas { display:none; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-5xl mx-auto p-4 sm:p-6 grid gap-4">
+    <header class="flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold">QR Inventory</h1>
+        <p class="text-sm text-slate-600">
+          Mobile-friendly QR inventory. Uses a compatible QR decoder (jsQR) instead of BarcodeDetector.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <div id="authBox" class="flex items-center gap-2">
+          <input id="nameInput" class="border rounded-lg px-3 py-2 w-36" placeholder="Your name" />
+          <button id="signInBtn" class="px-3 py-2 bg-black text-white rounded-lg">Sign in</button>
+          <button id="signOutBtn" class="hidden px-3 py-2 border rounded-lg">Sign out</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="grid grid-cols-3 gap-2 text-sm">
+      <button data-tab="scan" class="tab-btn bg-black text-white rounded-lg py-2">Scan</button>
+      <button data-tab="items" class="tab-btn border rounded-lg py-2">Items</button>
+      <button data-tab="logs" class="tab-btn border rounded-lg py-2">Logs</button>
+    </nav>
+
+    <!-- Scan -->
+    <section id="tab-scan" class="tab active grid md:grid-cols-2 gap-4">
+      <div class="grid gap-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-semibold">QR Scanner</h2>
+          <div class="flex items-center gap-2">
+            <button id="startScan" class="px-3 py-2 bg-black text-white rounded-lg">Start</button>
+            <button id="stopScan" class="px-3 py-2 border rounded-lg hidden">Stop</button>
+          </div>
+        </div>
+
+        <!-- Scan action mode -->
+        <div class="flex items-center justify-between text-xs text-slate-600">
+          <span>On scan:</span>
+          <select id="scanActionSelect" class="border rounded-lg px-2 py-1">
+            <option value="toggle">Toggle IN / OUT</option>
+            <option value="in">Always Check IN</option>
+            <option value="out">Always Check OUT</option>
+            <option value="fill">Just fill code (for new items)</option>
+          </select>
+        </div>
+
+        <div class="rounded-2xl overflow-hidden border">
+          <video id="video" class="w-full h-72 object-cover" playsinline muted></video>
+          <canvas id="qrCanvas"></canvas>
+        </div>
+        <p class="text-xs text-slate-500">
+          Tip: on phones, use Chrome (Android) or Safari (iOS).<br>
+          Page must be served over HTTPS or from localhost for the camera to work.
+        </p>
+        <div id="scanMsg" class="text-xs text-rose-600"></div>
+      </div>
+
+      <!-- Add Item -->
+      <div class="grid gap-3">
+        <h2 class="font-semibold">Add Item</h2>
+        <label class="text-sm">QR / Code</label>
+        <input id="codeInput" class="border rounded-lg px-3 py-2" placeholder="Scan or paste" />
+        <label class="text-sm">Name</label>
+        <input id="itemNameInput" class="border rounded-lg px-3 py-2" placeholder="Item name" />
+        <div class="grid grid-cols-2 gap-3 items-start">
+          <div>
+            <label class="text-sm flex items-center justify-between">
+              <span>Category</span>
+            </label>
+            <select id="categorySelect" class="border rounded-lg px-3 py-2 w-full"></select>
+          </div>
+          <div class="grid gap-1">
+            <label class="text-sm">Add category</label>
+            <div class="flex gap-1">
+              <input id="newCatEmoji" class="border rounded-lg px-2 py-2 w-14 text-center" value="📦" />
+              <input id="newCatName" class="border rounded-lg px-2 py-2 flex-1" placeholder="Name (e.g. Cables)" />
+            </div>
+            <button id="addCatBtn" class="mt-1 px-2 py-1 border rounded-lg text-xs">+ Add category</button>
+            <div id="catMsg" class="text-[11px] text-slate-500"></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="text-sm">SKU (optional)</label>
+            <input id="skuInput" class="border rounded-lg px-3 py-2 w-full" placeholder="SKU" />
+          </div>
+          <div>
+            <label class="text-sm">Note (optional)</label>
+            <input id="noteInput" class="border rounded-lg px-3 py-2 w-full" placeholder="Short note" />
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button id="addItemBtn" class="px-4 py-2 bg-black text-white rounded-lg">Add Item</button>
+          <button id="clearAddBtn" class="px-4 py-2 border rounded-lg">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Items -->
+    <section id="tab-items" class="tab hidden grid gap-4">
+      <div class="flex items-center gap-2">
+        <input id="searchInput" placeholder="Search name/code/note" class="border rounded-lg px-3 py-2 flex-1" />
+        <select id="filterCat" class="border rounded-lg px-3 py-2">
+          <option value="all">All categories</option>
+        </select>
+      </div>
+      <div id="itemsGrid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      <p id="noItems" class="hidden text-slate-500">
+        No items yet. Add some from the <b>Scan</b> tab.
+      </p>
+    </section>
+
+    <!-- Logs -->
+    <section id="tab-logs" class="tab hidden grid gap-4">
+      <div class="grid sm:grid-cols-5 gap-2">
+        <select id="logFilterUser" class="border rounded-lg px-3 py-2">
+          <option value="all">All users</option>
+        </select>
+        <select id="logFilterType" class="border rounded-lg px-3 py-2">
+          <option value="all">All types</option>
+          <option value="in">Check In</option>
+          <option value="out">Check Out</option>
+          <option value="create">Created</option>
+          <option value="delete">Deleted</option>
+        </select>
+        <select id="logFilterItem" class="border rounded-lg px-3 py-2">
+          <option value="all">All items</option>
+        </select>
+        <select id="logFilterCat" class="border rounded-lg px-3 py-2">
+          <option value="all">All categories</option>
+        </select>
+        <button id="exportCsvBtn" class="px-3 py-2 border rounded-lg">Export CSV</button>
+      </div>
+      <div class="overflow-x-auto border rounded-xl">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-100">
+          <tr>
+            <th class="text-left p-2">Time</th>
+            <th class="text-left p-2">User</th>
+            <th class="text-left p-2">Type</th>
+            <th class="text-left p-2">Item</th>
+            <th class="text-left p-2">Category</th>
+            <th class="text-left p-2">Meta</th>
+          </tr>
+          </thead>
+          <tbody id="logsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="text-xs text-slate-500 safe-bottom">
+      All data is stored locally on this device. Export logs to CSV anytime.
+    </footer>
+  </div>
+
+<script>
+// ===== Utilities & Storage
+const LS_KEYS = {
+  items:'qrInv.items.v3',
+  logs:'qrInv.logs.v3',
+  users:'qrInv.users.v3',
+  session:'qrInv.session.v3',
+  categories:'qrInv.categories.v3'
+};
+const DEFAULT_CATS = [
+  { id:'electronics', name:'Electronics', emoji:'📱' },
+  { id:'hardware', name:'Hardware', emoji:'🔧' },
+  { id:'lighting', name:'Lighting', emoji:'💡' },
+  { id:'audio', name:'Audio', emoji:'🔊' }
+];
+const nowISO = () => new Date().toISOString();
+const fmtDate = iso => new Date(iso).toLocaleString();
+const uid = () => Math.random().toString(36).slice(2,10);
+const slugify = (s) =>
+  s.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+
+const load = (k, fb) => {
+  try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : fb; }
+  catch { return fb; }
+};
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+let session = load(LS_KEYS.session, { userId:'', name:'' });
+let users = load(LS_KEYS.users, []);
+let items = load(LS_KEYS.items, []);
+let logs = load(LS_KEYS.logs, []);
+let categories = load(LS_KEYS.categories, DEFAULT_CATS);
+
+// ===== Auth
+const nameInput = document.getElementById('nameInput');
+const signInBtn = document.getElementById('signInBtn');
+const signOutBtn = document.getElementById('signOutBtn');
+
+function renderAuth(){
+  if (session.userId){
+    nameInput.classList.add('hidden');
+    signInBtn.classList.add('hidden');
+    signOutBtn.classList.remove('hidden');
+    signOutBtn.textContent = `Sign out (${session.name})`;
+  } else {
+    nameInput.classList.remove('hidden');
+    signInBtn.classList.remove('hidden');
+    signOutBtn.classList.add('hidden');
+  }
+}
+
+signInBtn.addEventListener('click', () => {
+  const name = (nameInput.value||'').trim();
+  if (!name) return alert('Enter your name');
+  let user = users.find(u => u.name.toLowerCase() === name.toLowerCase());
+  if (!user){
+    user = { id:uid(), name, createdAt:nowISO() };
+    users.push(user); save(LS_KEYS.users, users);
+  }
+  session = { userId:user.id, name:user.name };
+  save(LS_KEYS.session, session);
+  renderAuth(); renderUsersInFilters();
+});
+
+signOutBtn.addEventListener('click', () => {
+  session = { userId:'', name:'' };
+  save(LS_KEYS.session, session);
+  renderAuth();
+});
+renderAuth();
+
+// ===== Tabs
+const tabButtons = document.querySelectorAll('.tab-btn');
+const tabs = {
+  scan:document.getElementById('tab-scan'),
+  items:document.getElementById('tab-items'),
+  logs:document.getElementById('tab-logs')
+};
+
+tabButtons.forEach(b => b.addEventListener('click', () => {
+  const to = b.getAttribute('data-tab');
+  document.querySelectorAll('.tab').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('bg-black','text-white'));
+  tabs[to].classList.remove('hidden');
+  b.classList.add('bg-black','text-white');
+}));
+
+// ===== Categories
+const categorySelect = document.getElementById('categorySelect');
+const filterCat = document.getElementById('filterCat');
+const logFilterCat = document.getElementById('logFilterCat');
+const newCatEmoji = document.getElementById('newCatEmoji');
+const newCatName = document.getElementById('newCatName');
+const addCatBtn = document.getElementById('addCatBtn');
+const catMsg = document.getElementById('catMsg');
+
+function renderCategories(selectedId){
+  function fillSelect(sel, includeAll){
+    sel.innerHTML = includeAll ? '<option value="all">All categories</option>' : '';
+    categories.forEach(c => {
+      const o=document.createElement('option');
+      o.value=c.id;
+      o.textContent=`${c.emoji||'📦'} ${c.name}`;
+      sel.appendChild(o);
+    });
+  }
+  fillSelect(categorySelect,false);
+  fillSelect(filterCat,true);
+  fillSelect(logFilterCat,true);
+
+  if(selectedId){
+    const opt = categorySelect.querySelector(`option[value="${selectedId}"]`);
+    if(opt) categorySelect.value = selectedId;
+  }
+}
+
+function addCategory(){
+  const name = (newCatName.value||'').trim();
+  const emoji = (newCatEmoji.value||'').trim() || '📦';
+  if(!name){
+    catMsg.textContent = 'Type a name for the category.';
+    return;
+  }
+  const id = slugify(name) || uid();
+  if(categories.some(c => c.id === id || c.name.toLowerCase() === name.toLowerCase())){
+    catMsg.textContent = 'Category already exists.';
+    return;
+  }
+  const cat = { id, name, emoji };
+  categories.push(cat);
+  save(LS_KEYS.categories, categories);
+  newCatName.value = '';
+  catMsg.textContent = `Added category "${name}".`;
+  renderCategories(id);
+}
+
+addCatBtn.addEventListener('click', (e)=>{
+  e.preventDefault();
+  addCategory();
+});
+
+renderCategories();
+
+// ===== Scanner (jsQR)
+const videoEl = document.getElementById('video');
+const qrCanvas = document.getElementById('qrCanvas');
+const qrCtx = qrCanvas.getContext('2d');
+const startScanBtn = document.getElementById('startScan');
+const stopScanBtn = document.getElementById('stopScan');
+const codeInput = document.getElementById('codeInput');
+const scanMsg = document.getElementById('scanMsg');
+const scanActionSelect = document.getElementById('scanActionSelect');
+
+let activeStream = null;
+let scanRunning = false;
+let lastScanCode = '';
+let lastScanTime = 0;
+
+function msg(t){ scanMsg.textContent=t||''; }
+
+async function startScanner(){
+  msg('');
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    alert('This browser does not support camera access (getUserMedia). Try Chrome, Edge, Safari, or Firefox over HTTPS.');
+    return;
+  }
+  startScanBtn.classList.add('hidden');
+  stopScanBtn.classList.remove('hidden');
+
+  try{
+    activeStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false
+    });
+  }catch(e){
+    alert('Camera blocked or unavailable.\n\n' + e);
+    stopScanner();
+    return;
+  }
+
+  videoEl.setAttribute('playsinline','true');
+  videoEl.srcObject = activeStream;
+  videoEl.muted = true;
+
+  videoEl.onloadedmetadata = () => {
+    videoEl.play();
+    qrCanvas.width = videoEl.videoWidth;
+    qrCanvas.height = videoEl.videoHeight;
+    scanRunning = true;
+    scanLoop();
+  };
+}
+
+function stopScanner(){
+  scanRunning = false;
+  if(activeStream){
+    activeStream.getTracks().forEach(t=>t.stop());
+    activeStream = null;
+  }
+  videoEl.srcObject = null;
+  startScanBtn.classList.remove('hidden');
+  stopScanBtn.classList.add('hidden');
+}
+
+function handleScannedCode(code){
+  const clean = (code||'').trim();
+  if(!clean) return;
+
+  const now = Date.now();
+  if(clean === lastScanCode && now - lastScanTime < 1500) return;
+  lastScanCode = clean;
+  lastScanTime = now;
+
+  const mode = (scanActionSelect && scanActionSelect.value) || 'toggle';
+
+  if(mode === 'fill'){
+    codeInput.value = clean;
+    msg(`Scanned: ${clean}. You can now add it as a new item.`);
+    return;
+  }
+
+  const item = items.find(i=>i.code === clean);
+  codeInput.value = clean;
+
+  if(!item){
+    msg(`Scanned code ${clean} is not in your items yet. Fill the form on the right to create it.`);
+    return;
+  }
+
+  let target = mode;
+  if(mode === 'toggle'){
+    target = item.status === 'in' ? 'out' : 'in';
+  }
+
+  const note = `via scanner (${target})`;
+  setStatus(item.id, target, note);
+  const label = target === 'in' ? 'Checked IN' : 'Checked OUT';
+  msg(`✅ ${label} "${item.name}" at ${new Date().toLocaleString()}`);
+}
+
+function scanLoop(){
+  if(!scanRunning) return;
+  if(videoEl.readyState === videoEl.HAVE_ENOUGH_DATA){
+    qrCanvas.width = videoEl.videoWidth;
+    qrCanvas.height = videoEl.videoHeight;
+    qrCtx.drawImage(videoEl, 0, 0, qrCanvas.width, qrCanvas.height);
+    const imageData = qrCtx.getImageData(0, 0, qrCanvas.width, qrCanvas.height);
+    const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "dontInvert" });
+    if(code && code.data){
+      handleScannedCode(code.data);
+    }
+  }
+  requestAnimationFrame(scanLoop);
+}
+
+startScanBtn.addEventListener('click', startScanner);
+stopScanBtn.addEventListener('click', stopScanner);
+
+// ===== Add Item / Items / Logs
+const itemNameInput = document.getElementById('itemNameInput');
+const skuInput = document.getElementById('skuInput');
+const noteInput = document.getElementById('noteInput');
+const addItemBtn = document.getElementById('addItemBtn');
+const clearAddBtn = document.getElementById('clearAddBtn');
+
+addItemBtn.addEventListener('click',()=>{
+  if(!session.userId) return alert('Please sign in first');
+  const code=(codeInput.value||'').trim();
+  const name=(itemNameInput.value||'').trim();
+  const categoryId=categorySelect.value;
+  const sku=(skuInput.value||'').trim();
+  const note=(noteInput.value||'').trim();
+  if(!code||!name) return alert('Code and Name are required');
+  if(items.find(i=>i.code===code)) return alert('An item with this code already exists');
+  const item={
+    id:uid(),
+    code,
+    name,
+    sku:sku||undefined,
+    note:note||undefined,
+    categoryId,
+    createdAt:nowISO(),
+    status:'in'
+  };
+  items.unshift(item);
+  save(LS_KEYS.items,items);
+  pushLog({type:'create',itemId:item.id,meta:{code,name,categoryId}});
+  itemNameInput.value='';
+  skuInput.value='';
+  noteInput.value='';
+  renderItems();
+  renderLogs();
+});
+
+clearAddBtn.addEventListener('click',()=>{
+  codeInput.value='';
+  itemNameInput.value='';
+  skuInput.value='';
+  noteInput.value='';
+});
+
+const itemsGrid = document.getElementById('itemsGrid');
+const noItems = document.getElementById('noItems');
+const searchInput = document.getElementById('searchInput');
+
+function renderItems(){
+  const q=(searchInput.value||'').toLowerCase();
+  const cf=filterCat.value;
+  let list=items.slice();
+  if(cf!=='all') list=list.filter(it=>it.categoryId===cf);
+  if(q){
+    list=list.filter(it=>[it.name,it.code,it.sku,it.note]
+      .filter(Boolean)
+      .some(v=>String(v).toLowerCase().includes(q)));
+  }
+  itemsGrid.innerHTML='';
+  if(!list.length){
+    noItems.classList.remove('hidden');
+    return;
+  } else {
+    noItems.classList.add('hidden');
+  }
+  list.forEach(it=>{
+    const cat=categories.find(c=>c.id===it.categoryId);
+    const card=document.createElement('div');
+    card.className='border rounded-xl p-3 grid gap-2 bg-white';
+    card.innerHTML=`
+      <div class="flex items-center justify-between">
+        <div class="font-medium flex items-center gap-2">
+          ${cat?.emoji||'📦'} ${it.name}
+        </div>
+        <span class="text-xs rounded-full px-2 py-1 ${it.status==='in'
+          ? 'bg-emerald-100 text-emerald-800'
+          : 'bg-rose-100 text-rose-800'}">
+          ${it.status.toUpperCase()}
+        </span>
+      </div>
+      <div class="text-xs text-slate-500 break-all">Code: ${it.code}</div>
+      ${it.sku?`<div class='text-xs text-slate-500'>SKU: ${it.sku}</div>`:''}
+      ${cat?`<div class='text-xs text-slate-500'>Category: ${cat.name}</div>`:''}
+    `;
+    const noteBox=document.createElement('input');
+    noteBox.className='border rounded-lg px-3 py-2';
+    noteBox.placeholder='Note for this action (location, recipient, etc.)';
+
+    const row=document.createElement('div');
+    row.className='flex gap-2';
+
+    const inBtn=document.createElement('button');
+    inBtn.className='flex-1 px-3 py-2 bg-black text-white rounded-lg';
+    inBtn.textContent='Check In';
+    inBtn.addEventListener('click',()=>setStatus(it.id,'in',noteBox.value));
+
+    const outBtn=document.createElement('button');
+    outBtn.className='flex-1 px-3 py-2 border rounded-lg';
+    outBtn.textContent='Check Out';
+    outBtn.addEventListener('click',()=>setStatus(it.id,'out',noteBox.value));
+
+    const footer=document.createElement('div');
+    footer.className='flex items-center justify-between text-xs text-slate-500';
+    footer.innerHTML=`<span>Added: ${fmtDate(it.createdAt)}</span>`;
+
+    const delBtn=document.createElement('button');
+    delBtn.className='px-2 py-1';
+    delBtn.textContent='Delete';
+    delBtn.addEventListener('click',()=>{
+      if(!confirm('Delete this item?'))return;
+      items=items.filter(x=>x.id!==it.id);
+      save(LS_KEYS.items,items);
+      pushLog({type:'delete',itemId:it.id,meta:{name:it.name,code:it.code}});
+      renderItems();
+      renderLogs();
+    });
+    footer.appendChild(delBtn);
+
+    itemsGrid.appendChild(card);
+    itemsGrid.appendChild(noteBox);
+    itemsGrid.appendChild(row);
+    row.appendChild(inBtn);
+    row.appendChild(outBtn);
+    itemsGrid.appendChild(footer);
+  });
+}
+
+async function setStatus(itemId,type,note){
+  if(!session.userId) return alert('Please sign in first');
+  items=items.map(it=>it.id===itemId?({...it,status:type}):it);
+  save(LS_KEYS.items,items);
+  pushLog({type,itemId,meta:{note:note||''}});
+  renderItems();
+  renderLogs();
+}
+
+searchInput.addEventListener('input',renderItems);
+filterCat.addEventListener('change',renderItems);
+renderItems();
+
+// ===== Logs
+const logsBody=document.getElementById('logsBody');
+const logFilterUser=document.getElementById('logFilterUser');
+const logFilterType=document.getElementById('logFilterType');
+const logFilterItem=document.getElementById('logFilterItem');
+const exportCsvBtn=document.getElementById('exportCsvBtn');
+
+function renderUsersInFilters(){
+  logFilterUser.innerHTML='<option value="all">All users</option>';
+  users.forEach(u=>{
+    const o=document.createElement('option');
+    o.value=u.id;
+    o.textContent=u.name;
+    logFilterUser.appendChild(o);
+  });
+}
+function renderItemsInLogFilter(){
+  logFilterItem.innerHTML='<option value="all">All items</option>';
+  items.forEach(i=>{
+    const o=document.createElement('option');
+    o.value=i.id;
+    o.textContent=i.name;
+    logFilterItem.appendChild(o);
+  });
+}
+
+function pushLog({type,itemId,meta}){
+  if(!session.userId) return alert('Please sign in first');
+  const e={
+    id:uid(),
+    ts:nowISO(),
+    userId:session.userId,
+    userName:session.name,
+    type,
+    itemId,
+    meta:meta||{}
+  };
+  logs.unshift(e);
+  save(LS_KEYS.logs,logs);
+}
+
+function renderLogs(){
+  renderUsersInFilters();
+  renderItemsInLogFilter();
+  logsBody.innerHTML='';
+  const fu=logFilterUser.value;
+  const ft=logFilterType.value;
+  const fi=logFilterItem.value;
+  const fc=logFilterCat.value;
+
+  logs
+    .filter(l=>fu==='all'||l.userId===fu)
+    .filter(l=>ft==='all'||l.type===ft)
+    .filter(l=>fi==='all'||l.itemId===fi)
+    .filter(l=>{
+      if(fc==='all') return true;
+      const it=items.find(i=>i.id===l.itemId);
+      return it?.categoryId===fc;
+    })
+    .forEach(l=>{
+      const it=items.find(i=>i.id===l.itemId);
+      const cat=categories.find(c=>c.id===it?.categoryId);
+      const tr=document.createElement('tr');
+      tr.className='border-t';
+      const meta=l.meta && Object.keys(l.meta).length ? JSON.stringify(l.meta) : '-';
+      tr.innerHTML=`
+        <td class="p-2 whitespace-nowrap">${fmtDate(l.ts)}</td>
+        <td class="p-2">${l.userName}</td>
+        <td class="p-2">${l.type}</td>
+        <td class="p-2">${it?it.name:'(deleted item)'}</td>
+        <td class="p-2">${cat?cat.name:''}</td>
+        <td class="p-2 text-slate-500 break-all">${meta}</td>
+      `;
+      logsBody.appendChild(tr);
+    });
+}
+
+[logFilterUser,logFilterType,logFilterItem,logFilterCat].forEach(sel=>
+  sel.addEventListener('change',renderLogs)
+);
+renderLogs();
+
+// ===== Export CSV
+exportCsvBtn.addEventListener('click',()=>{
+  const header=[
+    'id','timestamp','user','type','itemId',
+    'itemCode','itemName','category','meta'
+  ].join(',');
+  const rows=logs.map(l=>{
+    const it=items.find(i=>i.id===l.itemId);
+    const cat=categories.find(c=>c.id===it?.categoryId);
+    return [
+      l.id,
+      l.ts,
+      l.userName,
+      l.type,
+      l.itemId,
+      it?.code||'',
+      it?.name||'',
+      cat?.name||'',
+      JSON.stringify(l.meta).replaceAll(',',';')
+    ].join(',');
+  });
+  const blob=new Blob(
+    [header+'\n'+rows.join('\n')],
+    {type:'text/csv'}
+  );
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=`inventory-logs-${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
